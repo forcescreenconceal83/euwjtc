@@ -1,0 +1,47 @@
+# 📡 Trading signals: https://194-242-56-10.sslip.io/m/gh
+[package]
+name = "pythia-core"
+version = "0.5.3"
+edition = "2021"
+rust-version = "1.85"
+description = "Pythia engine core: strategies, risk, connectors, market data, signals."
+
+[features]
+# Lets the Bybit demo route and Bitvavo talk to the stand-ins in scripts/.
+# Debug builds only.
+mock-venue = []
+
+[dependencies]
+pythia-ml = { path = "../pythia-ml" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tokio = { version = "1", features = ["full"] }
+async-trait = "0.1"
+thiserror = "2"
+tracing = "0.1"
+chrono = { version = "0.4", features = ["serde"] }
+# German tax dates (§ 23 EStG holding period, the tax export) are Europe/Berlin
+# calendar dates, with its daylight saving switches, not UTC ones.
+chrono-tz = "0.10"
+uuid = { version = "1", features = ["v4"] }
+reqwest = { version = "0.12", features = ["json", "rustls-tls"], default-features = false }
+# The push feed for the primary venue's ticker (see `feeds::ws`). Same version
+# axum already pulls in for the server, with rustls and the bundled roots so it
+# needs no system certificates in the container.
+tokio-tungstenite = { version = "0.24", default-features = false, features = ["connect", "rustls-tls-webpki-roots"] }
+futures-util = { version = "0.3", default-features = false, features = ["sink", "std"] }
+keyring = { version = "3", features = ["windows-native", "apple-native", "sync-secret-service"] }
+# Exchange request signing (Kraken/Binance/Bybit/OKX all HMAC their payloads).
+hmac = "0.12"
+sha2 = "0.10"
+base64 = "0.22"
+hex = "0.4"
+# Coinbase Advanced Trade is the one venue that signs with a key pair instead:
+# an ES256 (ECDSA P-256 + SHA-256) JWT per request. RustCrypto's p256, with PEM
+# parsing for the "EC PRIVATE KEY" file Coinbase hands out.
+p256 = { version = "0.14", default-features = false, features = ["ecdsa", "pem", "std"] }
+
+# A job object, so that an MCP program ends with everything it started, and
+# who is at the other end of a pipe.
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Security", "Win32_System_JobObjects", "Win32_System_Pipes", "Win32_System_Threading", "Win32_System_WindowsProgramming"] }

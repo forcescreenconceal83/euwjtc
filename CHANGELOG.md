@@ -1,0 +1,273 @@
+# Changelog
+
+All notable changes to Pythia. Versions follow [Semantic Versioning](https://semver.org); while the
+major version is 0, a minor release may change behaviour.
+
+## Unreleased
+
+### App
+
+- New menu section Day trading. **Chart**: live candles from 1 minute to 1 day for coins and for perps
+  on coins, shares, indices, metals and currencies, with volume, VWAP, moving averages, RSI, MACD, ATR,
+  drawing tools and shortcuts. **Position size**: how much to buy so that a wrong trade costs only what
+  was decided before, with all costs, also as lines to drag on the chart. **Practice trading**: a past
+  day candle by candle, with practice money, real costs and strict rules for fills. The scanner,
+  the calculator and practice trading place no orders.
+- New pages **Trade** and **Connect**. Connect leads through linking an exchange account, demo or real, and
+  checks what the key may do. Trade places single orders by hand: market, limit, stop, stop-loss and
+  target, always with a preview first. Real money is off until it is armed and switched on with a typed
+  phrase, with limits per order and per day; the rules are in SAFETY.md, section 3h. A plan on the chart
+  can be handed to the same order window.
+- Stops of positions bought by hand rest at the exchange, in a demo account and for real, so they also work
+  while Pythia is closed. The Trade page says for each position where its stop is. Before anything else is
+  sold there, the stop is taken back (SAFETY.md, section 3h).
+- Coins can be traded by hand in euros: choose "Euros" in the order window. The order goes to the exchange's
+  own euro pair, with limit, stop and target in euros, and the free euros of the account are checked. What is
+  bought in euros is its own position. Limits and P&L of the whole app stay in dollars.
+- **Bitvavo** can be connected: balance, orders, stops at the exchange and lookups. It trades nearly every coin in
+  euros only, so it is made for orders by hand in euros; the order window says so when a coin has no dollar pair.
+  Bitvavo has no demo account and does not tell what a key may do, so that has to be checked there by hand.
+- Amounts and prices at Binance, Bybit and OKX are put on the exchange's own steps, so a sale is no longer
+  refused for too many decimals.
+- An order whose answer got lost is looked up at the exchange by its own id instead of being booked as
+  refused, and is never sent again. While the exchange refuses the key, as after a new internet address at
+  home, an order by hand stays in the books and is asked for again.
+- When an order fills in parts, each part is booked at its own price instead of the average so far.
+- Pythia can read from an exchange's own MCP program, Coinbase first. Every tool is released by hand;
+  tools that order, move money or make keys cannot be used (SAFETY.md, section 3i).
+- An AI program on the same computer can read Pythia over MCP: markets, backtests, strategies and the practice
+  account, never a real account. Off until it is switched on under Connect. With a second switch it can hand in
+  order drafts, which wait on the Trade page and send nothing (SAFETY.md, section 3j).
+- **Scanner** in the same section: lists breakouts, unusual volume, big moves and opening range breaks in the
+  busiest coins and perps, also on shares, each time a candle closes. A click opens the market on the chart.
+- **Trading journal** in the same section: practice trades go in by themselves, others from any CSV file of an
+  exchange or broker, single buys and sells included. It adds up results after costs by time of day, weekday,
+  setup, mistake, market, direction and holding time, and says when luck alone can explain a result. Everything
+  stays on the device.
+- **Price alerts** in the same section: set on the chart (a price, the RSI, VWAP or an average) or in the Scanner.
+  They show in the window, as a notification of the device if wanted, and go to the connected Telegram, Discord or
+  Slack chat, with their own switch and within quiet hours. Watched while Pythia is open; what was reached while it was
+  closed is told at the next start, with the time.
+- **Chart patterns** on the chart and in the Scanner: double bottoms, triangles, flags, trend lines and the like,
+  searched again each time a candle closes. Where our lab measured one, its hit rate stands next to that of random
+  entries, and the page says that none of them made money after costs in a way that held up. No alert goes off for one.
+- **Backtest** now runs on real past prices of any coin or perp in the chart: result after costs, next to simply holding and to
+  500 runs with random entries. The newest 30 % stay hidden until asked for, the page counts how many settings were tried, and
+  it says when luck or too few trades explain a result. The made-up market is still there. Paused strategies can be tested too;
+  they gave no trades before.
+- **Practice bots** in the same section: a grid and purchases in steps, with practice money on real prices, next to simply
+  holding. They need nothing in the background: when the page opens they catch up with what happened since. Each can be tried
+  on past prices first. Our own test stands on the page: over 328 runs the grid mostly ended with a small gain, but lost 1.8 %
+  on average, while holding made 28.7 %.
+- **Portfolio** in the section Money: every coin and share over all connected accounts and watched addresses with its part of the
+  whole, the value day by day (noted on this device only), and from the exchanges' CSV files what was paid in, taken out, what it cost
+  and what is left, in euros or dollars, beside the same money in Bitcoin. Coins without a sure price and accounts that did not answer
+  are named. No tax, no advice. The desktop app may also read the reference rates of the European Central Bank.
+- Your accounts: the open positions at Alpaca count now, not only the cash, and a paper account is marked as practice money and no
+  longer part of the total.
+- **News** on the chart, off at first: headlines for the market from the open article lists of the GDELT Project, with the
+  site's name, the time and a link. Picked by words, late by 5 to 20 minutes or more; price forecasts, buying tips and adverts are
+  left out as far as words show them. Loads about 6 MB for an hour. The desktop app may now read these lists too.
+- **Tax files** in the same section: opens the CSV exports of Binance, Kraken, Coinbase, Bitpanda and CoinTracking and plain
+  lists of trades together, says what is missing (purchases, deposits without an origin, rows, files counted twice), and saves
+  one file for a tax tool. The files stay on the device. No gains, no tax, no advice.
+- Fixed: the CoinTracking CSV of Pythia's own real fills named the fee but left it out of the amounts, so the tax tool
+  counted gains too high by the fees. Export it again if you imported it before.
+- **Company reports** under the chart of a perp on a US-listed share: the newest annual, quarterly and current reports from
+  the SEC in plain words, with a link to each, and marks on the chart. In the desktop app it asks for your e-mail address,
+  because the SEC wants a contact with every request; on a server set `PYTHIA_SEC_CONTACT`.
+- **Economic calendar** in the same section: when US inflation, jobs, growth and producer prices and the interest rate
+  decisions of the Fed and the ECB come out, until the end of 2027, in local time. The chart marks these moments, mentions
+  the next one a day before and warns in the last hour.
+- **Order book and volume by price** on the Chart page, advanced view: who wants to buy and sell at which price, live, in
+  three step sizes, what an order would cost right now, and at which prices most was traded in the candles in view.
+- The app window may now connect to Binance's public market data and to Hyperliquid's public API for
+  these pages; sources, terms and the comparison with paid tools are in docs/DAYTRADING.md.
+
+## 0.5.3 (2026-12-22)
+
+### Research
+
+- A data leak in the panel of the M4 and carry books is fixed: five coins that were listed twice now
+  keep their futures data. The backtests of three books were calculated again. No verdict changed;
+  M4 perps is weaker than before (Sharpe 0.89 to 0.64 one close late).
+- The README's scoreboard shows how far the M4 books move when their model is trained again.
+
+## 0.5.2 (2026-12-22)
+
+A clearer app for people who open it for the first time, the whole research in one place, and one
+page that says whether real money is trading.
+
+### App
+
+- Home greets newcomers with what Pythia is and one button to the first practice autopilot; the
+  short tour ends there too.
+- The menu is sorted into Start, Explore, Money and Config, with plainer names ("Pythia wallet",
+  "Your accounts").
+- Research lists every study and paper book of the lab with its verdict in plain words, with search
+  and filters by venue and result. With a server that runs the lab it also shows the live paper
+  results, next to what holding Bitcoin did. It says plainly that a ranking is not proof.
+- Real money answers first whether real money is trading now, then what each part still needs, the
+  most it can lose and how to stop it. Practice and real money are kept apart everywhere.
+- Short positions read as "Short" with their size instead of a negative amount.
+- New pages: Pythia wallet, pump.fun live, Trends, News and Lab Live.
+- A skip link and stronger contrast.
+
+### Speed and memory
+
+- Only the page on screen works: pages load when first opened and pause while hidden.
+- The engine sends the state once a tick instead of twice, leaves out the journal and orders when
+  they did not change, and sends nothing while the window is in the tray. Measured on one Windows
+  PC: 454 to 319 MB on Home and 462 to 254 MB in the tray.
+
+### Engine and server
+
+- A capped live test: one autopilot on real money, closed on every stop, started only by you.
+- The on-chain trader and the pump.fun bot, both locked until the owner confirms them on the server.
+- Kraken orders keep to the pair's price grid and lot size.
+- `GET /api/lab/catalog` serves the live numbers of the research catalog.
+- The command line is built as `pythia-cli`, so it no longer overwrites the desktop app in a local
+  release build.
+
+### Research
+
+- 258 studies and 75 paper books are described in `research/lab/catalog/`, checked by
+  `python -m lab.ops.catalog --check`. 128 studies failed; none is confirmed to make money.
+- New README, screenshots and charts; the study counts in the charts come from the catalog.
+
+## 0.5.1 (2026-10-21)
+
+- Installers for Windows (setup .exe), macOS (universal .dmg) and Linux (.AppImage, .deb, .rpm),
+  built by GitHub Actions from the version tag.
+- `pythia`, a command line over the engine's HTTP API: status, list and show autopilots, pause,
+  resume, stop, kill switch, preflight, watch, and `pythia serve` to start the headless engine.
+  Shipped per platform together with `pythia-server`.
+- README in eight languages with a plain architecture picture.
+
+## 0.5.0 (2026-10-21)
+
+Everything since 0.4.0 (2026-07-22): the autopilots, the research lab and its first full round of
+studies, perps on paper, the model zoo, Telegram alerts and a calmer app.
+
+### Engine
+
+- Real OHLC candles drive the indicators; strategies fire once per closed bar and every market is
+  badged `real bars` or `sim`.
+- Gated live execution on Alpaca and the Kraken, Binance, Bybit, OKX and Coinbase spot connectors,
+  with an order lifecycle that cancels at the venue on timeout, books partial fills once and
+  reconciles against the broker (the broker always wins).
+- Alpaca paper and live keys kept apart; extended hours as an opt-in; a readiness checklist, a
+  per-market routing trace and a one-click test order on the Live page.
+- Engine state persists across restarts (`PYTHIA_STATE_FILE`): positions, ids, client order ids,
+  pending orders and forward records survive, and an unreadable state file is never overwritten.
+- Lab strategies trade in the engine as books with their evidence attached; the auto pick reads the
+  lab's forward evidence; experimental books are never auto-picked and run only where an autopilot
+  names them.
+- Strategy passports, and a live switch that respects them; hand orders never go live.
+- Configurable crypto universe and US equity list, with Alpaca as a keyless feed for every coin.
+- Candlestick patterns (the lab's 74 definitions, parity-tested) as a strategy kind, shipped paused
+  as research with no edge.
+- An append-only record of every real fill, with a CoinTracking export and a FIFO preview using
+  German tax dates.
+
+### Autopilots
+
+- An amount that trades itself until stopped or a stop rule fires, on paper or on a venue's demo
+  account; several run side by side as sub-accounts, each with its own book.
+- Several lab books per autopilot, netted per coin, with a re-pick by evidence; a re-pick waits for
+  the next lab signal instead of trading on its own.
+- A running autopilot can be changed in place; a changed amount rescales its curve.
+- Portfolio autopilots across crypto and US shares, chosen automatically or by hand, with a blended
+  benchmark.
+- Every crypto autopilot is held against BTC bought and held and against BTC above its 200-day
+  average.
+- Fixes for stale marks, late fills, cash checks, rounding dust, broker corrections, Alpaca's fee
+  gap on a shared account and orders under the venue minimum.
+
+### Perps
+
+- Perps demo route with Kraken Futures and Bybit linear connectors: shorts on perps only, margin
+  checks, funding per position, reconciliation.
+- Perps paper books for M4 (reg7n on the coins Kraken Futures lists) and the funding carry, with
+  signed weights; setup, long, short and funding shown in the app.
+
+### Risk and costs
+
+- Correlation-adjusted exposure caps, sizing on measured edge after 30 trades, drawdown-scaled
+  entries, a portfolio volatility target and a volatility spike trim.
+- A per-venue cost model calibrated from recorded order books replaces the flat guess; analytics
+  show gross, costs and net as three figures; realised against modelled slippage per venue.
+- Maker limits on the Alpaca crypto route, with fill statistics per route.
+
+### Research lab (verdicts)
+
+Every study is pre-registered, judged out of sample after costs and deflated over all trials ever
+made (1,836 at this release). The full table is in `research/lab/README.md`.
+
+- **Passed as registered, not confirmed:** the M4 residual (perps long/short beyond low vol and BTC,
+  Sharpe 0.96 at 41 bps) and the funding carry (0.74 at 10 bps); both fail deflation and run only
+  as experiments.
+- **Run on paper as labelled experiments (failed deflation):** breakout top 10, momentum (daily,
+  regime, seven weekly tranches), the tranche book with a MAX or Korean-premium filter, memecoin
+  rotation and momentum, the 4h pullback trend and BTC above its 200-day average.
+- **Failed or killed:** cross-venue spread, hourly meta-labels, spot-perp carry, the regime and HMM
+  gates, daily vol for sizing, blends, ETF trend, fast and maker-only strategies, vol management,
+  daily meta-labels, wider Alpaca universes, listings, S&P 500 ranking, intraday equities, the
+  overnight drift, book portfolios, flow overlays, exit overlays, equity early detection,
+  candlestick patterns, Polymarket models after the spread, the factory's genome, the gated BTC
+  comparison, the earnings premium, index deletions, seasonality, quality and issuance, turn of the
+  month, VIX carry, ETF routing, the crypto open gap, BTC variance premium, trend shorts, the
+  deleveraging flush and the Kraken funding gap.
+- **Too early or not run:** CS2 skins, Pokemon cards, the real-time pump.fun lab, the Crypto plus
+  SPY forward test, pump.fun activity, insider purchases and the treasury premium.
+- A strategy factory that breeds long-only rules from a typed grammar and holds them to the same
+  bar; a forward report that holds every paper book and autopilot against its backtest; a forward
+  audit and an autopilot cost audit.
+
+### Models
+
+- `pythia-ml` crate: LightGBM and ONNX inference with train/serve parity and model cards.
+- M1 hourly volatility live in shadow mode; M2 weekly coin ranking in shadow; a model zoo with
+  champion and challenger, daily shadow scores, drift checks and one retrain entry point.
+- Models that beat their baseline: M1 volatility, M8q return quantiles, M8u upper tail, M2 plus low
+  vol, the delisting hazard. Pythia-Net retired after three attempts that did not beat M2.
+
+### AI
+
+- Claude 5 models with a hard budget and a persisted ledger; metered calls for lab jobs.
+- A daily brief and weekly review, news sentiment and a Polymarket forecaster, all scored like any
+  other forecaster and shown against our own models.
+
+### Alerts
+
+- Telegram and webhook alerts for engine events and the lab: cards with trades tables, a daily
+  digest with charts, a weekly report, quiet hours, categories and a mute that survives a restart.
+- Every message in English or German.
+
+### App
+
+- A design system with light and dark themes, AA contrast enforced by a test, and a calm page kit
+  across every page.
+- Simple view by default, advanced behind one switch; onboarding, a legal gate and plain-language
+  explanations.
+- New pages: Autopilot, Activity, Notifications, Lab, Research, Models, Cards (Pokemon), CS2 Skins,
+  and the pump.fun wallet page; bottom tabs on phones.
+
+### Data and ops
+
+- A 24/7 market data recorder (books, funding, open interest, liquidations) and verified history
+  backfills into a parquet lake.
+- One job table with a runner, health checks over every job and engine, and safe deploy scripts.
+- Collectors for flow data, Polymarket, CS2, Pokemon cards and pump.fun, all read only.
+
+### Docs
+
+- New README with charts redrawn from the result files by `scripts/readme_charts.py`.
+- Runbooks for demo trading, perps demo, alerts, models, the Claude API, real money readiness and
+  the pump.fun live test.
+- Removed the July handover notes (`NEXT-STEPS.md`) and the screenshots of the old interface.
+
+## 0.4.0 (2026-07-22)
+
+Multi-venue paper trading, the AI signal providers, the strategy composer, backtests, the
+Monte-Carlo optimizer and the desktop, server and browser runtimes.

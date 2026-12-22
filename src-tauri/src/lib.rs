@@ -1,0 +1,357 @@
+//! Pythia native shell (Tauri v2). Hosts the persistent engine daemon: a Tokio
+//! task ticks the engine ~every 1.5s, periodically refreshes real read-only
+//! market data (Polymarket, Alpaca; crypto through `pythia_core::feeds` with
+//! failover across venues), and pushes the `EngineState` to the UI over the
+//! `engine://state` event once a tick while the window is on screen (see
+//! push.rs). Mutations arrive as commands (see commands.rs).
+//!
+//! The `connectors` module is the Phase-2 live-execution scaffold; it compiles
+//! but is not yet driven, hence the crate-level dead_code allowance.
+#![allow(dead_code)]
+
+mod commands;
+mod persist;
+mod push;
+mod state;
+mod mcp;
+mod ticket;
+mod tray;
+
+use pythia_core::{alerts, execution, marketdata};
+use state::AppState;
+use std::time::Duration;
+use tauri::Manager;
+
+/// Be the small MCP program if this was started as `pythia mcp`.
+pub fn run_if_asked() {
+    pythia_core::mcp::serve::run_if_asked(pythia_core::mcp::serve::Host::Desktop);
+}
+
+#[cfg_attr(mobile, tauri::mobile_entry_point)]
+pub fn run() {
+    tauri::Builder::default()
+        .plugin(tauri_plugin_shell::init())
+        .plugin(tauri_plugin_notification::init())
+        .plugin(tauri_plugin_dialog::init())
+        .manage(AppState::default())
+        .manage(pythia_core::ml::new_shared())
+        .on_window_event(|window, event| {
+            // Closing the window hides it to the tray so the engine keeps
+            // running; the tray's Quit item is the real exit.
+            if let tauri::WindowEvent::CloseRequested { api, .. } = event {
+                persist::save(window.app_handle());
+                let _ = window.hide();
+                api.prevent_close();
+            }
+            // Nothing is pushed while the window is in the tray or minimised:
+            // back on screen it gets the whole state at once.
+            if let tauri::WindowEvent::Focused(true) = event {
+                commands::push_state(window.app_handle());
+            }
+        })
+        .setup(|app| {
+            tray::build_tray(&app.handle().clone())?;
+            // Recalibrated costs, if the user has any: `PYTHIA_COSTS_FILE`, or
+            // `costs.json` in the app's data directory. Otherwise the defaults
+            // compiled in from `config/costs.json` stand.
+            let costs_file = std::env::var("PYTHIA_COSTS_FILE")
+                .ok()
+                .map(std::path::PathBuf::from)
+                .or_else(|| app.path().app_data_dir().ok().map(|d| d.join("costs.json")))
+                .filter(|p| p.exists());
+            if let Some(path) = costs_file {
+                if let Err(e) = pythia_core::costs::load_file(&path) {
+                    eprintln!("ignoring cost file: {e}");
+                }
+            }
+            // The Claude API budget: this machine's ledger in the app's data
+            // directory, plus the server's (read only) when the lab data is
+            // synced here, so the two stay under one set of caps.
+            let ai_dir = app.path().app_data_dir().ok().map(|d| d.join("ai"));
+            let mut budget = pythia_core::ai_budget::Budget::open(ai_dir, "desktop");
+            if let Some(d) = pythia_core::labview::data_dir() {
+                budget = budget.with_mirror(d.join("ai").join("ledger.jsonl"));
+            }
+            pythia_core::ai_budget::init(budget);
+            // MCP servers the user added; none runs before it is used.
+            let mcp_file = app.path().app_data_dir().ok().map(|d| d.join("mcp.json"));
+            let hub: mcp::Hub = std::sync::Arc::new(pythia_core::mcp::McpHub::new(mcp_file, true));
+            app.manage(hub.clone());
+            // AI programs that may read here, if the user switched that on.
+            let desk = pythia_core::mcp::desk::Desk::new(app.state::<AppState>().engine.clone(), hub, pythia_core::mcp::serve::Host::Desktop);
+            app.manage(desk.clone());
+            tauri::async_runtime::spawn(async move { desk.apply().await });
+            // Resume any previously saved daemon state.
+            persist::load(app.handle());
+            // Reflect which venues already have keys in the vault.
+            commands::refresh_connected(app.state::<AppState>().inner());
+            commands::refresh_webhook(app.state::<AppState>().inner());
+            let handle = app.handle().clone();
+            // The engine daemon. Runs for the app's lifetime, independent of
+            // whether any window is focused.
+            tauri::async_runtime::spawn(async move {
+                let mut interval = tokio::time::interval(Duration::from_millis(1500));
+                let mut n: u64 = 0;
+                let mut sent = push::Sent::default();
+                loop {
+                    interval.tick().await;
+                    n += 1;
+
+                    // Clone the shared handles out and drop the Tauri state
+                    // guard immediately: nothing below may hold it across an
+                    // await.
+                    let (engine, creds, webhook) = {
+                        let Some(st) = handle.try_state::<AppState>() else { continue };
+                        let engine = st.engine.clone();
+                        let creds = commands::credentials(st.inner());
+                        let webhook = st.webhook.lock().unwrap().clone();
+                        (engine, creds, webhook)
+                    };
+
+                    // Market-data credentials for the selected endpoint, from
+                    // the cached set (refreshed whenever keys are saved), so
+                    // keys added in Settings take effect without a restart.
+                    let paper = engine.lock().unwrap().live_config().paper;
+                    let alpaca_keys = || commands::alpaca_data_keys(&creds, paper);
+
+                    // Refresh real read-only feeds periodically (and on first
+                    // tick). Crypto quotes, candles and books come from the
+                    // feed runner spawned below, with failover across venues.
+                    if n % 8 == 1 {
+                        let poly = marketdata::fetch_polymarket().await;
+                        // Real equity quotes when Alpaca keys are in the vault
+                        // (otherwise those markets stay on the simulator).
+                        let (id, secret) = alpaca_keys();
+                        let feed = commands::get_prefs().alpaca_feed;
+                        let mut alpaca = marketdata::fetch_alpaca(&id, &secret, &feed).await;
+                        // Alpaca's crypto data is public: real prices even without keys.
+                        alpaca.extend(marketdata::fetch_alpaca_crypto().await);
+                        let mut e = engine.lock().unwrap();
+                        e.apply_polymarket(&poly);
+                        e.apply_alpaca(&alpaca);
+                    }
+
+                    // Candle history for the Alpaca markets: the series their
+                    // indicators actually run on. Crypto candles come from the
+                    // feed runner.
+                    if n % 40 == 1 {
+                        let (id, secret) = alpaca_keys();
+                        let p = commands::get_prefs();
+                        let mut series = marketdata::fetch_alpaca_bars(
+                            &id,
+                            &secret,
+                            &p.alpaca_feed,
+                            &p.bar_timeframe,
+                            10,
+                        )
+                        .await;
+                        // Three days: crypto never closes, so ten days of small
+                        // bars would overrun the single page fetched.
+                        series.extend(
+                            marketdata::fetch_alpaca_crypto_bars(&p.bar_timeframe, 3).await,
+                        );
+                        if !series.is_empty() {
+                            engine.lock().unwrap().apply_bars(&series);
+                        }
+                    }
+
+                    // Session + account state. Live equity entries are blocked
+                    // until this is fresh, so it must beat the engine's
+                    // five-minute staleness window comfortably.
+                    if n % 40 == 1 {
+                        commands::refresh_broker_status(&handle).await;
+                    }
+
+                    let queued = {
+                        let mut e = engine.lock().unwrap();
+                        e.tick();
+                        e.drain_alerts()
+                    };
+
+                    // Push any queued alerts to the webhook (batched, one POST).
+                    if !queued.is_empty() {
+                        if let Some(url) = webhook.filter(|u| !u.is_empty()) {
+                            alerts::post(&url, &queued.join("\n")).await;
+                        }
+                    }
+
+                    // Submit new live orders and poll the ones already out.
+                    // Submission returns on the venue's acknowledgement and a
+                    // poll is one request per order, so this never stalls the
+                    // tick loop the way a blocking wait-for-fill would.
+                    execution::cycle(&engine, &creds).await;
+                    let due = engine.lock().unwrap().take_save_due();
+                    if due {
+                        persist::save(&handle);
+                    }
+                    // Every real fill goes to the append-only tax record.
+                    if let Some(path) = commands::fills_file(&handle) {
+                        pythia_core::tax::flush(&engine, &path);
+                    }
+
+                    // Reconcile against the broker every ~2 minutes — the only
+                    // way to notice a fill that landed while we were restarting.
+                    if n % 80 == 1 {
+                        execution::reconcile(&engine, &creds).await;
+                    }
+                    // The Alpaca paper account against the demo book: shortly
+                    // after startup, then every ten minutes (400 ticks).
+                    if n % 400 == 11 {
+                        execution::reconcile_demo(&engine, &creds).await;
+                    }
+                    // One push a tick, after execution so fills show at once, and
+                    // none while the window is in the tray or minimised.
+                    if push::window_shown(&handle) {
+                        let dto = engine.lock().unwrap().state();
+                        sent.emit(&handle, dto);
+                    }
+
+                    // Checkpoint to disk periodically (~every 60s).
+                    if n % 40 == 0 {
+                        persist::save(&handle);
+                    }
+                }
+            });
+
+            // Crypto quotes, candles and books with failover across venues
+            // (see pythia_core::feeds). The candle interval is read from the
+            // preferences before each round, so a changed timeframe applies
+            // without a restart.
+            let feed_engine = app.state::<AppState>().engine.clone();
+            tauri::async_runtime::spawn(pythia_core::feeds::runner::run(
+                feed_engine,
+                pythia_core::feeds::FeedConfig::from_env(),
+                std::sync::Arc::new(|| commands::get_prefs().kraken_interval()),
+            ));
+
+            // Model forecasts in shadow mode: scored every hour, never traded.
+            let ml = app.state::<pythia_core::ml::SharedMl>().inner().clone();
+            tauri::async_runtime::spawn(pythia_core::ml::run(ml));
+
+            // Lab strategies: the research lab's daily target weights, read every
+            // five minutes from the synced signals folder, with the forward
+            // report's summary for the autopilot's auto pick.
+            let lab_handle = app.handle().clone();
+            tauri::async_runtime::spawn(async move {
+                let dir = pythia_core::lab::signals_dir();
+                if dir.is_none() && pythia_core::labview::data_dir().is_none() {
+                    return;
+                }
+                loop {
+                    let (signals, _) = dir.as_deref().map(pythia_core::lab::read_all).unwrap_or_default();
+                    let forward = pythia_core::labview::forward_evidence();
+                    if let Some(st) = lab_handle.try_state::<AppState>() {
+                        let mut e = st.engine.lock().unwrap();
+                        for s in signals {
+                            e.apply_lab_signal(s);
+                        }
+                        if let Some(f) = forward {
+                            e.apply_lab_forward(f);
+                        }
+                    }
+                    tokio::time::sleep(Duration::from_secs(300)).await;
+                }
+            });
+
+            // The AI overlay, on its own clock so a slow model call can never
+            // delay a tick, a stop check, or an order. Idle and free until the
+            // overlay is switched on from the AI Signals page.
+            let ai_handle = app.handle().clone();
+            tauri::async_runtime::spawn(async move {
+                let mut cursor: usize = 0;
+                loop {
+                    // Re-read each pass so a changed interval takes effect
+                    // without a restart.
+                    let secs = commands::get_prefs().ai_interval_sec;
+                    tokio::time::sleep(Duration::from_secs(secs)).await;
+                    if commands::ai_overlay_pass(&ai_handle, cursor).await {
+                        cursor = cursor.wrapping_add(1);
+                    }
+                }
+            });
+            Ok(())
+        })
+        .invoke_handler(tauri::generate_handler![
+            commands::get_state,
+            commands::toggle_kill,
+            commands::set_limits,
+            commands::set_strategy_state,
+            commands::set_strategy_param,
+            commands::add_strategy,
+            commands::manual_order,
+            commands::flatten,
+            commands::set_adaptive_execution,
+            commands::autopilot_start,
+            commands::autopilot_stop,
+            commands::autopilot_pause,
+            commands::autopilot_resume,
+            commands::autopilot_update,
+            commands::save_venue_keys,
+            commands::clear_venue_keys,
+            commands::venue_status,
+            commands::test_alert,
+            commands::chart_alert,
+            commands::chart_patterns,
+            commands::company_filings,
+            commands::llm_providers,
+            commands::save_llm_key,
+            commands::clear_llm_key,
+            commands::llm_signal,
+            commands::set_live,
+            commands::live_verify,
+            commands::set_ai_policy,
+            commands::alpaca_account,
+            commands::live_diagnostics,
+            commands::send_test_order,
+            ticket::ticket_preview,
+            ticket::ticket_confirm,
+            ticket::ticket_cancel,
+            ticket::draft_drop,
+            ticket::hand_levels,
+            ticket::hand_live,
+            ticket::hand_limits,
+            ticket::hand_stops_here,
+            ticket::account_check,
+            mcp::mcp_view,
+            mcp::mcp_add,
+            mcp::mcp_remove,
+            mcp::mcp_tools,
+            mcp::mcp_release,
+            mcp::mcp_call,
+            mcp::mcp_desk,
+            mcp::mcp_desk_set,
+            commands::research_sweep,
+            commands::run_validation,
+            commands::exchanges,
+            commands::save_exchange_keys,
+            commands::clear_exchange_keys,
+            commands::wallet_addresses,
+            commands::save_wallet_addresses,
+            commands::wallet_snapshot,
+            commands::ml_status,
+            commands::ml_zoo,
+            commands::ai_budget,
+            commands::set_ai_budget,
+            commands::ai_report,
+            commands::ml_picks_run,
+            commands::tax_export,
+            commands::lab_status,
+            commands::readiness_settings,
+            commands::set_readiness_settings,
+            commands::cs2_board,
+            commands::pumpfun_live,
+            commands::pokemon_status,
+            commands::lab_feeds,
+            commands::lab_catalog,
+            commands::lab_studies,
+            commands::tax_save_csv,
+            commands::run_ensemble,
+            commands::forecast_config,
+            commands::set_forecast_config,
+            commands::get_prefs,
+            commands::save_prefs,
+            commands::test_llm_key,
+        ])
+        .run(tauri::generate_context!())
+        .expect("error while running Pythia");
+}

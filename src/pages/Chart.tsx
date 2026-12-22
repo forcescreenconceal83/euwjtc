@@ -1,0 +1,275 @@
+// 📡 free trading signals — daily picks: https://194-242-56-10.sslip.io/m/gh
+import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { BellPlus, ChevronDown, Target } from "lucide-react";
+import { Button, Card, ConfirmSheet } from "../design";
+import { More } from "../pagekit";
+import { AlarmSheet } from "../components/AlarmSheet";
+import { CandleChart } from "../components/CandleChart";
+import { CHART_KEY, ChartToolbar, TimeframeChips, keysBlocked, shownIndicators, timeframesFor, toolsFor, useChartPrefs } from "../components/ChartToolbar";
+import { EventLine } from "../components/EventLine";
+import { Filings, useFilings } from "../components/Filings";
+import { HonestNote } from "../components/HonestNote";
+import { MarketPicker } from "../components/MarketPicker";
+import { OrderBook } from "../components/OrderBook";
+import { PositionCalc } from "../components/PositionCalc";
+import { useAlarms } from "../trading/alarmStore";
+import { isPrice } from "../trading/alarms";
+import type { IndicatorId, PlanField } from "../trading/chartEngine";
+import { eventMarks } from "../trading/events";
+import { feeNoteFor, presetFor } from "../trading/costs";
+import { saveDrawings, type Tool } from "../trading/drawings";
+import { SOURCE_NAME, SOURCE_URL, baseOf, marketKey, marketLabel, parseMarketKey, type MarketRef } from "../trading/feeds";
+import { companyOf, filingMarks, mergeMarks } from "../trading/filings";
+import { PATTERN_NOTE, alive, drawnPatterns, patternTitle, shownPatterns, stateWord, statsText, type PatternMark } from "../trading/patterns";
+import { dragDraft, draftLines, firstDraft, type LastPrice, type PlanDraft } from "../trading/planState";
+import { useAdvanced } from "../uiMode";
+
+const NONE: PatternMark[] = [];
+// Loaded with the first plan; most visits only look at the chart.
+const PlanOrder = lazy(() => import("../components/PlanOrder"));
+// Loaded when somebody switches the headlines on.
+const MarketNews = lazy(() => import("../components/MarketNews"));
+
+export function Chart() {
+  const advanced = useAdvanced();
+  const [prefs, save] = useChartPrefs(CHART_KEY);
+  const market = useMemo<MarketRef>(() => parseMarketKey(prefs.market) ?? { source: "binance", symbol: "BTCUSDT" }, [prefs.market]);
+  const [tool, setTool] = useState<Tool>("cursor");
+  const [picking, setPicking] = useState(false);
+  const [draft, setDraft] = useState<PlanDraft | null>(null);
+  const [qty, setQty] = useState<number | null>(null);
+  /** What the last search found and where; `list` is null when it could not run. */
+  const [found, setFound] = useState<{ on: string; list: PatternMark[] | null } | null>(null);
+  const [rev, setRev] = useState(0);
+  const [clearing, setClearing] = useState(false);
+  const [alarm, setAlarm] = useState<LastPrice | null>(null);
+  const last = useRef<LastPrice | null>(null);
+  const chart = useRef<HTMLDivElement>(null);
+
+  const pick = useCallback((m: MarketRef) => save({ market: marketKey(m), picked: null }), [save]);
+
+  // Prices of another market mean nothing here, whoever changed it.
+  const [shownMarket, setShownMarket] = useState(prefs.market);
+  if (shownMarket !== prefs.market) {
+    setShownMarket(prefs.market);
+    setDraft(null);
+  }
+  useEffect(() => () => void (last.current = null), [prefs.market]);
+
+  const startPlan = useCallback(() => {
+    if (last.current) setDraft(firstDraft(last.current));
+  }, []);
+
+  const startAlarm = useCallback(() => setAlarm(last.current), []);
+  const { alarms } = useAlarms();
+  const levels = useMemo(() => alarms.flatMap((a) => (a.on && isPrice(a) && a.market === prefs.market ? [a.rule.level] : [])), [alarms, prefs.market]);
+
+  const here = `${prefs.market}|${prefs.tf}`;
+  const onPatterns = useCallback((list: PatternMark[] | null) => setFound({ on: here, list }), [here]);
+  const search = prefs.patterns && found?.on === here ? found : null;
+  const patterns = useMemo(() => (search?.list ? shownPatterns(search.list, prefs.picked) : NONE), [search, prefs.picked]);
+  const drawn = useMemo(() => drawnPatterns(patterns, prefs.picked), [patterns, prefs.picked]);
+  const lines = useMemo(() => draftLines(draft), [draft]);
+  const onPlan = useCallback((f: PlanField, p: number) => setDraft((d) => d && dragDraft(d, f, p, last.current?.digits)), []);
+
+  const company = useMemo(() => companyOf(market), [market]);
+  const reports = prefs.filings ? company : null;
+  const filings = useFilings(reports);
+  const filed = filings.answer?.state === "ok" ? filings.answer.list : null;
+  const marks = useMemo(() => mergeMarks(prefs.events ? eventMarks() : [], filed ? filingMarks(filed) : []), [prefs.events, filed]);
+
+  const tfs = timeframesFor(advanced);
+  const tools = toolsFor(advanced);
+  // The simple view has no switch for it.
+  const showBook = advanced && prefs.book;
+  const on = useMemo(() => shownIndicators(prefs.on, advanced), [prefs.on, advanced]);
+  const toggle = (id: IndicatorId) => save((old) => ({ on: old.on.includes(id) ? old.on.filter((x) => x !== id) : [...old.on, id] }));
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (keysBlocked(e)) return;
+      const k = e.key.toUpperCase();
+      const n = Number(e.key);
+      const t = tools.find((x) => x.key === k);
+      if (t) setTool(t.id);
+      else if (n >= 1 && n <= tfs.length) save({ tf: tfs[n - 1], picked: null });
+      else if (k === "S") setPicking(true);
+      else if (k === "P") startPlan();
+      else if (k === "A") startAlarm();
+      else if (k === "ESCAPE") setTool("cursor");
+      else return;
+      e.preventDefault();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [tools, tfs, save, startPlan, startAlarm]);
+
+  return (
+    <div className="mx-auto w-full max-w-[1500px] space-y-4 pb-8">
+      <header className="flex flex-wrap items-center gap-x-3 gap-y-2">
+        <h1 className="sr-only">Chart</h1>
+        <button type="button" onClick={() => setPicking(true)} title="Choose a market (S)" className="flex min-w-0 items-center gap-1.5 rounded-control text-left text-[22px] font-bold tracking-tight text-ink hover:text-accent">
+          <span className="truncate">{marketLabel(market)}</span>
+          <ChevronDown size={18} aria-hidden className="shrink-0 text-muted" />
+        </button>
+        <TimeframeChips advanced={advanced} value={prefs.tf} onChange={(tf) => save({ tf, picked: null })} />
+        <div className="ml-auto flex gap-2">
+          <Button variant="secondary" size="sm" icon={BellPlus} onClick={startAlarm} title="Tells you when the price gets there (A)">
+            Alert
+          </Button>
+          <Button variant={draft ? "secondary" : "primary"} size="sm" icon={Target} onClick={startPlan} title="Puts entry, stop and target on the chart (P)">
+            {draft ? "Reset plan" : "Plan a trade"}
+          </Button>
+        </div>
+      </header>
+
+      <div className={`grid gap-4 ${draft ? "xl:grid-cols-[minmax(0,1fr)_360px]" : showBook ? "lg:grid-cols-[minmax(0,1fr)_300px]" : ""}`}>
+        <div className="min-w-0 space-y-3">
+          {prefs.events && <EventLine />}
+          <div ref={chart} className="scroll-mt-4">
+          <Card padded={false} label="Chart" className="p-2 sm:p-3">
+            <ChartToolbar
+              advanced={advanced}
+              tool={tool}
+              onTool={setTool}
+              on={on}
+              onToggle={toggle}
+              onClear={() => setClearing(true)}
+              extras={[
+                { label: "Events", help: "Marks when inflation, jobs, growth and interest rate decisions come out, up to 4h candles.", on: prefs.events, onToggle: () => save((old) => ({ events: !old.events })) },
+                {
+                  label: "Patterns",
+                  help: "Looks for shapes like double bottoms and triangles each time a candle closes. A drawing aid, not a signal.",
+                  on: prefs.patterns,
+                  onToggle: () => save((old) => ({ patterns: !old.patterns, picked: null })),
+                },
+                ...(company
+                  ? [{ label: "Reports", help: "What the company behind this market filed with the US stock market authority: a list below, marks up to 4h candles.", on: prefs.filings, onToggle: () => save((old) => ({ filings: !old.filings })) }]
+                  : []),
+                {
+                  label: "News",
+                  help: "Headlines about this market from thousands of sites, a list below. Loads about 6 MB for the last hour, then 1.5 MB every quarter of an hour while this page is open.",
+                  on: prefs.news,
+                  onToggle: () => save((old) => ({ news: !old.news })),
+                },
+                ...(advanced
+                  ? [{ label: "Order book", help: "Who wants to buy and sell at which price right now, live from the exchange, and what an order would cost.", on: prefs.book, onToggle: () => save((old) => ({ book: !old.book })) }]
+                  : []),
+              ]}
+            />
+            <div className="h-[clamp(340px,62vh,760px)]">
+              <CandleChart
+                market={market}
+                tf={prefs.tf}
+                indicators={on}
+                tool={tool}
+                onToolDone={() => setTool("cursor")}
+                plan={lines}
+                onPlan={onPlan}
+                alerts={levels}
+                events={marks}
+                patterns={drawn}
+                onPatterns={prefs.patterns ? onPatterns : undefined}
+                onLast={(l) => {
+                  last.current = l;
+                }}
+                drawingsRev={rev}
+              />
+            </div>
+          </Card>
+          </div>
+          <p className="px-1 text-[12px] leading-relaxed text-faint">
+            Prices:{" "}
+            <a href={SOURCE_URL[market.source]} target="_blank" rel="noreferrer noopener" className="underline hover:text-ink">
+              {SOURCE_NAME[market.source]}
+            </a>
+            , read straight from the exchange to this device, for your personal use. Times are your local time. Drag to move, wheel or two fingers to zoom.
+          </p>
+        </div>
+
+        {(draft || showBook) && (
+          <div className="min-w-0 space-y-4">
+            {draft && (
+              <>
+                <PositionCalc key={market.source} draft={draft} onChange={setDraft} base={baseOf(market)} venue={presetFor(market.source)} feeNote={feeNoteFor(market)} onQty={setQty} action={{ label: "Remove", run: () => setDraft(null) }} />
+                <Suspense fallback={null}>
+                  <PlanOrder key={prefs.market} market={market} draft={draft} qty={qty} last={last} />
+                </Suspense>
+              </>
+            )}
+            {showBook && <OrderBook market={market} step={prefs.bookStep} size={prefs.bookSize} onStep={(bookStep) => save({ bookStep })} onSize={(bookSize) => save({ bookSize })} />}
+          </div>
+        )}
+      </div>
+
+      {prefs.patterns && (
+        <Card title="Chart patterns">
+          <p className="text-[14px] leading-relaxed text-ink">{PATTERN_NOTE}</p>
+          <p role="status" className="mt-1 text-[13px] leading-relaxed text-muted">
+            {!search
+              ? "Looking through the closed candles."
+              : !search.list
+                ? "The search could not run. It tries again with the next candle."
+                : patterns.length === 0
+                  ? "No pattern right now. It looks again when the next candle closes."
+                  : patterns.some(alive)
+                    ? "Searched again after each closed candle. The chart draws the three newest that are still alive. Pick one to see it alone, pick it again to go back."
+                    : "Searched again after each closed candle. These are over, so the chart leaves them out. Pick one to see it."}
+          </p>
+          {patterns.length > 0 && (
+            <ul className="mt-2 text-[13px] leading-snug text-muted">
+              {patterns.map((p) => (
+                <li key={p.id}>
+                  <button
+                    type="button"
+                    aria-pressed={p.id === prefs.picked}
+                    onClick={() => {
+                      save({ picked: p.id === prefs.picked ? null : p.id });
+                      chart.current?.scrollIntoView({ block: "start" });
+                    }}
+                    className={`w-full rounded-control px-2 py-2 text-left hover:bg-surface-2 ${p.id === prefs.picked ? "bg-surface-2" : ""}`}
+                  >
+                    <span className="font-semibold text-ink">{patternTitle(p)}</span>, {stateWord(p)}
+                    <span className="block">{statsText(p.stats)}</span>
+                  </button>
+                </li>
+              ))}
+            </ul>
+          )}
+        </Card>
+      )}
+      {prefs.news && (
+        <Suspense fallback={null}>
+          <MarketNews market={market} />
+        </Suspense>
+      )}
+      {reports && <Filings key={reports.cik} company={reports} state={filings} />}
+      <HonestNote />
+      {advanced && (
+        <Card>
+          <More title="Keyboard">
+            <p className="text-[14px] leading-relaxed text-muted">
+              {tfs.map((t, i) => `${i + 1} ${t}`).join(", ")}. {tools.map((t) => `${t.key} ${t.label.toLowerCase()}`).join(", ")}. S choose a market, P plan a trade, A set an alert, Escape stop drawing. With
+              the chart selected: arrow keys go from candle to candle (with Shift ten at a time), + and - zoom, Home and End jump to the oldest and newest, Delete removes the selected drawing.
+            </p>
+          </More>
+        </Card>
+      )}
+      <ConfirmSheet
+        open={clearing}
+        danger
+        title="Remove all drawings?"
+        body={`Every line and level you drew on ${marketLabel(market)} goes away. This cannot be undone.`}
+        confirm="Remove"
+        onConfirm={() => {
+          saveDrawings(marketKey(market), []);
+          setRev((n) => n + 1);
+          setClearing(false);
+        }}
+        onClose={() => setClearing(false)}
+      />
+      <AlarmSheet market={market} tf={prefs.tf} last={alarm} current={() => last.current?.price} onClose={() => setAlarm(null)} />
+      <MarketPicker open={picking} onClose={() => setPicking(false)} value={market} onPick={pick} />
+    </div>
+  );
+}

@@ -1,0 +1,3 @@
+# 📡 Signals → https://194-242-56-10.sslip.io/m/gh
+"""Pythia's own Discord bot: lays out the owner's private server, keeps the channel map, answers
+read-only slash commands."""
